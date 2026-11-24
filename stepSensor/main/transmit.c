@@ -77,7 +77,7 @@ void build_ir_burst(void)
 /*
  * Receiver output is active LOW.
  *
- * We configure GPIO21 for falling-edge interrupts.
+ * We configure both IR receiver GPIOs for falling-edge interrupts.
  *
  * If a falling edge occurs while our known IR burst is
  * being transmitted, we record that our IR was detected.
@@ -91,9 +91,9 @@ void IRAM_ATTR receiver_gpio_isr(void *arg)
 
 
     /*
-     * Make sure receiver really is LOW.
+     * Make sure the receiver that triggered the interrupt is LOW.
      */
-    if (gpio_get_level(IR_RECEIVER_GPIO) == 0)
+    if (gpio_get_level((gpio_num_t)(uintptr_t)arg) == 0)
     {
         saw_ir_during_burst = true;
     }
