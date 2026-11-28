@@ -96,6 +96,8 @@ def play_loop(port, mido, args):
     beat = 60.0 / args.bpm
     active_note = None
     try:
+        # Reference: CT-S190 tone list, Bank Select MSB and Program Change values
+        # https://www.casio.com/content/dam/casio/global/support/manuals/electronic-musical-instruments/pdf/008-en/c/CTS190_usersguide_EN.pdf
         # Set only the selected channel. GM bank 0 / program 0 is a piano.
         for controller, value in ((64, 0), (7, 100), (11, 127), (0, args.bank)):
             port.send(mido.Message("control_change", channel=channel,
@@ -147,6 +149,8 @@ def play_loop(port, mido, args):
 def main(argv=None):
     args = parse_args(argv)
     try:
+        # Reference: Mido MIDI messages and output ports
+        # https://mido.readthedocs.io/en/stable/
         import mido
         import rtmidi
     except ImportError:
@@ -154,6 +158,8 @@ def main(argv=None):
         return 1
 
     try:
+        # Reference: python-rtmidi backend setup
+        # https://mido.readthedocs.io/en/stable/backends/rtmidi.html
         mido.set_backend("mido.backends.rtmidi")
         names = mido.get_output_names()
         if args.list:

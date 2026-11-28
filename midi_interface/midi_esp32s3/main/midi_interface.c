@@ -16,6 +16,9 @@
 #include "nvs_flash.h"
 
 // Project Headers
+#include "audio_bridge.h"
+#include "midi_config.h"
+#include "midi_instrument.h"
 #include "stair_message.h"
 #include "stair_player.h"
 #include "usb_midi.h"
@@ -38,6 +41,8 @@ typedef struct
 } stair_event_t;
 
 // Receiving a stair trigger from ESP NOW interface
+// Callback/work-queue reference: keep receive callbacks short and process work in a task
+// https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32/api-reference/network/esp_now.html#receiving-esp-now-data
 static void receive_stair(const esp_now_recv_info_t *info, const uint8_t *data, int length)
 {
 	// Ignore packets without receive metadata, a source address, or payload data
@@ -58,6 +63,12 @@ static void receive_stair(const esp_now_recv_info_t *info, const uint8_t *data, 
     if (length == sizeof(event.message)) 
 	{
         memcpy(&event.message, data, sizeof(event.message));
+        // Forward valid events to Bluetooth independently of USB readiness or
+        // the USB MIDI event queue accepting this packet
+        if (event.message.stair < STAIR_COUNT && event.message.velocity <= 127)
+        {
+            audio_bridge_forward(event.message.stair, event.message.velocity);
+        }
     }
 	
 	// Send the event, log if queue full
@@ -96,11 +107,13 @@ static void log_stair_event(const stair_event_t *event, bool keyboard_ready)
         ESP_LOGI(TAG, "ESP-NOW RX from " MACSTR " stair=%u velocity=%u RSSI=%d%s",
                  MAC2STR(event->source), event->message.stair, event->message.velocity,
                  // Add a discard notice when the USB MIDI keyboard is unavailable
-                 event->rssi, keyboard_ready ? "" : " (discarded: USB MIDI keyboard not ready)");
+                 event->rssi, keyboard_ready ? "" : " (USB MIDI skipped: keyboard not ready)");
     }
 }
 
 // Initialize ESP NOW interface, log output to serial console for debug
+// Initialization reference: https://github.com/espressif/esp-idf/tree/v6.1/examples/wifi/espnow
+// NVS recovery API: https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32/api-reference/storage/nvs_flash.html
 static void start_esp_now(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -122,6 +135,8 @@ static void start_esp_now(void)
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(esp_wifi_set_channel(STAIR_WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE));
     ESP_ERROR_CHECK(esp_now_init());
+    // Prepare forwarding before sensor callbacks can queue Bluetooth stair updates
+    audio_bridge_init();
     ESP_ERROR_CHECK(esp_now_register_recv_cb(receive_stair));
 
     uint8_t mac[6];
@@ -140,6 +155,7 @@ void app_main(void)
     ESP_LOGI(TAG, "One %d ms note per stair press", NOTE_DURATION_MS);
 
     stair_player_t player = {0};
+    midi_instrument_t instrument = {0}; // Track instrument setup across USB transfers
     bool was_ready = false;
     bool waiting_for_keyboard = false;
     bool head_logged = false;
@@ -155,8 +171,8 @@ void app_main(void)
             // Log the wait message once until a keyboard becomes ready
             if (!waiting_for_keyboard) 
 			{
-                ESP_LOGW(TAG, "Waiting for USB MIDI keyboard; ESP-NOW RX will still be logged, "
-                              "but stair events will be ignored until MIDI device ready");
+                ESP_LOGW(TAG, "Waiting for USB MIDI keyboard; ESP-NOW RX is logged and "
+                              "ESP-NOW audio forwarding continues when configured");
                 waiting_for_keyboard = true;
             }
             // Do not replay stair events that happened while the keyboard was absent
@@ -168,14 +184,26 @@ void app_main(void)
                 log_stair_event(&event, false);
             }
             memset(&player, 0, sizeof(player));
+            // Restart instrument selection when the keyboard reconnects
+            memset(&instrument, 0, sizeof(instrument));
             was_ready = false;
             head_logged = false;
         }
-        // Send All Sound Off after connection and retry until the message is queued
+        // Select the instrument after every connection, retrying busy transfers
         else if (!was_ready) 
 		{ // Also stop any note left behind if the ESP32-S3 restarted mid-note
             waiting_for_keyboard = false;
-            was_ready = usb_midi_send(0xB0 | MIDI_CHANNEL, 120, 0); // All sound off
+            was_ready = midi_instrument_poll(&instrument, MIDI_CHANNEL,
+                                             STAIR_MIDI_BANK,
+                                             STAIR_MIDI_PROGRAM,
+                                             usb_midi_send);
+            // Report the bank and program after all setup messages have been queued
+            if (was_ready)
+            {
+                ESP_LOGI(TAG, "Casio instrument queued: channel=%u bank=%u program=%u",
+                         (unsigned)MIDI_CHANNEL + 1, (unsigned)STAIR_MIDI_BANK,
+                         (unsigned)STAIR_MIDI_PROGRAM);
+            }
         }
         // Release expired notes and process queued stair events once the keyboard is ready
         else 

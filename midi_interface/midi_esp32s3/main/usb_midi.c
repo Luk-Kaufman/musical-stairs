@@ -7,6 +7,9 @@
 #include "freertos/task.h"
 #include "usb/usb_host.h"
 
+// Project Headers
+#include "usb_midi_packet.h"
+
 // The bulk of the USB connection logic is done in this file
 // Dillon Tryhorn, 2026
 
@@ -70,6 +73,8 @@ static void transfer_done(usb_transfer_t *done)
 }
 
 // Find a USB MIDI 1.0 streaming interface and its bulk OUT endpoint
+// Descriptor reference: USB-MIDI 1.0, section 6 (MIDIStreaming descriptors)
+// https://www.usb.org/sites/default/files/midi10.pdf
 static bool find_endpoint(const usb_config_desc_t *config)
 {
     const uint8_t *bytes = (const uint8_t *)config;
@@ -196,6 +201,9 @@ static void close_keyboard(void)
 }
 
 // Initialize the USB host, register device callbacks, and start the host event task
+// API reference for the host/client event loop, interface claims, and transfers
+// https://docs.espressif.com/projects/esp-usb/en/latest/esp32s3/usb_host.html
+// Library source: https://github.com/espressif/esp-usb/tree/master/host/usb
 void usb_midi_init(void)
 {
     const usb_host_config_t host_config = {.intr_flags = ESP_INTR_FLAG_LEVEL1};
@@ -249,22 +257,15 @@ bool usb_midi_ready(void)
     return device && transfer && !closing;
 }
 
-// Validate and submit a three-byte MIDI message when the keyboard is ready and not busy
-bool usb_midi_send(uint8_t status, uint8_t note, uint8_t velocity)
+// Validate and submit a MIDI channel message when the keyboard is ready and not busy
+bool usb_midi_send(uint8_t status, uint8_t data1, uint8_t data2)
 {
-    uint8_t type = status >> 4;
-	
-    // Reject unavailable or busy keyboards, unsupported message types, and data bytes above 127
-    if (!usb_midi_ready() || busy || type < 8 || type > 14 || type == 12 || type == 13 || note > 127 || velocity > 127) 
-	{
+    // Reject unavailable or busy keyboards and invalid messages before writing the transfer buffer
+    if (!usb_midi_ready() || busy ||
+        !usb_midi_encode_packet(status, data1, data2, transfer->data_buffer))
+    {
         return false;
     }
-	
-    // USB MIDI event: cable 0 + Code Index Number, followed by three MIDI bytes
-    transfer->data_buffer[0] = type;
-    transfer->data_buffer[1] = status;
-    transfer->data_buffer[2] = note;
-    transfer->data_buffer[3] = velocity;
 	
     // Clean up and report failure if the MIDI transfer cannot be submitted
     if (!check(usb_host_transfer_submit(transfer), "Send MIDI")) 

@@ -49,7 +49,18 @@ Example output for one press (timestamps vary):
 [1300 ms] NOTE OFF ch=1 note=60 velocity=  0 | USB-MIDI 08 80 3C 00
 ```
 
-The initial `CONTROL` message with note/controller 120 is All Sound Off. It matches the hardware's initialization when the keyboard connects.
+Startup prints All Sound Off, Bank Select MSB, and Program Change in that order,
+matching the hardware's initialization whenever the keyboard connects. With the
+default bank/program settings, the packets are:
+
+```text
+0B B0 78 00  (All Sound Off)
+0B B0 00 00  (Bank Select MSB 0)
+0C C0 00 00  (Program Change 0, with a zero padding byte)
+```
+
+The Program Change line is labeled `PROGRAM` and shows `program=0`. This is serial
+output for inspection; the simulation does not send MIDI to a keyboard.
 
 ## Relationship to the hardware firmware
 
@@ -60,4 +71,13 @@ Keep these settings the same in the simulation and hardware copies to get the
 same behavior; rebuild/restart after changing them. Keep one button/pin per
 note if changing the number of stairs.
 
-The ESP-IDF project in `../midi_esp32s3_implementation` remains the real hardware firmware. Its ESP-NOW receiver and USB host code are not used by this simulation as Wokwi does not support that capability.
+Edit `CASIO_BANK_MSB` and `CASIO_PROGRAM` in `sketch.ino` to change the simulated
+instrument selection; both accept MIDI values `0..127` and default to `0`
+(GM PIANO 1). Bank `2` / program `0` selects STEREO GRAND PIANO on the CT-S190.
+Use the same bank/program as the hardware's `main/midi_config.h` settings and
+restart the simulation after changing them. See the
+[hardware tone-selection instructions](../midi_esp32s3/README.md#casio-instrument-selection)
+for the CT-S190 tone list and the difference between program and displayed tone
+numbers.
+
+The ESP-IDF project in `../midi_esp32s3` remains the real hardware firmware. Its ESP-NOW receiver and USB host code are not used by this simulation as Wokwi does not support that capability.
