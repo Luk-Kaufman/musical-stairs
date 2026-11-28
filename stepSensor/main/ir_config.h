@@ -28,6 +28,9 @@
  */
 #define IR_RECEIVER_GPIO       GPIO_NUM_21
 
+/* Additional IR receiver output. */
+#define IR_RECEIVER_2_GPIO     GPIO_NUM_22
+
 /*
  * Onboard status LED.
  *
